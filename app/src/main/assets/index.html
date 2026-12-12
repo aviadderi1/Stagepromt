@@ -880,6 +880,26 @@ html[dir=ltr] .stWrap{flex-direction:row-reverse}
  #web #wGo{order:4}
  .stMain h3{font-size:19px}
 }
+
+/* voice search */
+.micBtn{flex:none;width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:9px;background:var(--amT);color:var(--am);cursor:pointer;padding:0;margin:0;-webkit-tap-highlight-color:transparent}
+.micBtn:active{transform:scale(.94)}
+.micWrapF{display:flex;align-items:center;gap:8px;width:100%;min-width:0}.micWrapF>input{flex:1;min-width:0}
+#voiceOv{position:fixed;inset:0;z-index:9000;background:rgba(10,12,16,.93);display:flex;align-items:center;justify-content:center}
+#voiceOv[hidden]{display:none}
+.vBox{display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px;max-width:90vw;text-align:center}
+.vRing{--lv:0;width:112px;height:112px;border-radius:50%;border:2px solid var(--am);color:var(--am);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 calc(8px + var(--lv)*22px) rgba(232,163,61,.14);transition:box-shadow .09s linear}
+.vRing.think{animation:vPulse 1s ease-in-out infinite}.vRing.err{border-color:#FF9A8F;color:#FF9A8F;box-shadow:none}
+@keyframes vPulse{50%{box-shadow:0 0 0 18px rgba(232,163,61,.08)}}
+.vSt{font-size:22px;font-weight:700;color:var(--tx)}
+.vTx{font-size:20px;color:#CFC9BF;min-height:28px;max-width:80vw;word-break:break-word}
+.vActs{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:6px}
+.vActs button{height:42px;padding:0 18px;border-radius:999px;border:1px solid var(--ln2);background:transparent;color:var(--mu);font:inherit;font-size:15px;cursor:pointer}
+.vActs button.on{border-color:var(--am);color:var(--am);background:var(--amT)}
+/* Android TV: remote (D-pad) focus */
+.tv :focus{outline:3px solid var(--am)!important;outline-offset:2px!important}
+.tv .lrow:focus-within,.tv .foldRow:focus-within{background:var(--amT);border-color:var(--am)}
+.tv .lOpen:focus,.tv .fold:focus{outline-offset:-3px!important}
 </style>
 </head>
 <body>
@@ -4663,6 +4683,7 @@ window.__pdfEnd=function(){
 window.__pdfError=function(m){IMP.busy=false;renderImp();toast(m)};
 window.__pdfCancel=function(){};
 window.appBack=function(){
+ if(typeof VOICE!=='undefined'&&VOICE.on){voiceCancel();return true}
  if(!$('#modalWrap').hidden){closeModal();return true}
  if(SCREEN==='play'){exitShow();return true}
  if(SCREEN==='edit'){closeEditor();return true}
@@ -4670,6 +4691,126 @@ window.appBack=function(){
  if(SCREEN==='web'){closeWeb();return true}
  return false;
 };
+
+/* ========= voice search (all search fields) ========= */
+const VOICE_IDS=['q','wc','wq','wa','chwQ','bgQ','psQ','esQ','admQ','glQ'];
+const CAN_VOICE=!!(window.Android&&window.Android.voiceSearch);
+const VOICE={on:false,id:null,el:null,lang:'he-IL',txt:''};
+try{VOICE.lang=localStorage.getItem('voiceLang')||'he-IL'}catch(e){}
+const VMSG={perm:'צריך לאשר גישה למיקרופון כדי לחפש בקול',nomatch:'לא שמעתי. נסה שוב',net:'בדוק חיבור לאינטרנט ונסה שוב',none:'אין במכשיר הזה זיהוי דיבור',gen:'החיפוש הקולי נכשל. נסה שוב'};
+function voiceUi(){
+ let o=$('#voiceOv');if(o)return o;
+ o=document.createElement('div');o.id='voiceOv';o.hidden=true;o.setAttribute('role','dialog');o.setAttribute('aria-label','חיפוש קולי');
+ o.innerHTML='<div class="vBox"><div class="vRing" id="vRing">'+ic('mic',46)+'</div><div class="vSt" id="vSt"></div><div class="vTx" id="vTx" dir="auto"></div><div class="vActs"><button data-vl="he-IL">עברית</button><button data-vl="en-US" dir="ltr">English</button><button id="vRetry" hidden>'+T('נסה שוב')+'</button><button id="vX">'+T('ביטול')+'</button></div></div>';
+ document.body.appendChild(o);
+ o.addEventListener('click',e=>{
+  const l=e.target.closest('[data-vl]');
+  if(l){VOICE.lang=l.dataset.vl;try{localStorage.setItem('voiceLang',VOICE.lang)}catch(_){}voiceListen();return}
+  if(e.target.closest('#vRetry')){voiceListen();return}
+  if(e.target.closest('#vX')||e.target===o)voiceCancel();
+ });
+ return o;
+}
+function voiceSet(st,cls){$('#vSt').textContent=T(st);const r=$('#vRing');r.classList.toggle('think',cls==='think');r.classList.toggle('err',cls==='err');$('#vRetry').hidden=cls!=='err';if(cls)r.style.setProperty('--lv',0)}
+function voiceListen(){
+ VOICE.txt='';$('#vTx').textContent='';
+ $$('#voiceOv [data-vl]').forEach(b=>b.classList.toggle('on',b.dataset.vl===VOICE.lang));
+ voiceSet('מתחבר…','think');
+ try{window.Android.voiceStop();window.Android.voiceSearch(VOICE.lang)}catch(e){voiceSet(VMSG.gen,'err')}
+}
+function voiceStart(el){
+ if(!CAN_VOICE||!el)return;
+ VOICE.on=true;VOICE.el=el;VOICE.id=el.id;
+ if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+ voiceUi().hidden=false;voiceListen();
+ setTimeout(()=>{const b=$('#vX');if(b&&IS_TV)b.focus()},30);
+}
+function voiceClose(){VOICE.on=false;const o=$('#voiceOv');if(o)o.hidden=true}
+function voiceCancel(){try{window.Android.voiceStop()}catch(e){}voiceClose()}
+function voiceApply(t){
+ const id=VOICE.id;voiceClose();
+ let el=(id&&document.getElementById(id))||VOICE.el;if(!el||!document.contains(el))return;
+ el.value=t;el.dispatchEvent(new Event('input',{bubbles:true}));
+ el=(id&&document.getElementById(id))||el;
+ if(el.value!==t)el.value=t;
+ el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));
+ if(IS_TV){const m=el.parentElement&&el.parentElement.querySelector('.micBtn');if(m&&document.contains(m))m.focus()}
+}
+window.__voice=function(kind,t){
+ if(!VOICE.on)return;
+ if(kind==='ready')voiceSet('מקשיב…','');
+ else if(kind==='partial'){VOICE.txt=t;$('#vTx').textContent='"'+t+'"'}
+ else if(kind==='think')voiceSet('רגע…','think');
+ else if(kind==='final'){$('#vTx').textContent='"'+t+'"';voiceApply(t.trim())}
+ else if(kind==='end')voiceClose();
+ else if(kind==='err'){voiceSet(VMSG[t]||VMSG.gen,'err');if(IS_TV)setTimeout(()=>{const b=$('#vRetry');if(b&&!b.hidden)b.focus()},30)}
+};
+window.__voiceLvl=function(db){const r=$('#vRing');if(r&&VOICE.on)r.style.setProperty('--lv',Math.max(0,Math.min(1,(db+2)/12)).toFixed(2))};
+window.__voiceKey=function(){
+ if(VOICE.on)return;
+ const a=document.activeElement;let el=a&&VOICE_IDS.includes(a.id)?a:null;
+ if(!el&&a&&a.classList&&a.classList.contains('micBtn'))el=a.parentElement.querySelector('input');
+ if(!el)el=VOICE_IDS.map(i=>document.getElementById(i)).find(x=>x&&x.getClientRects().length&&!x.closest('[hidden]')&&(!$('#modalWrap').hidden?x.closest('#modalWrap'):!x.closest('#modalWrap')));
+ if(el)voiceStart(el);
+};
+function voiceDecorate(){
+ VOICE_IDS.forEach(id=>{
+  const el=document.getElementById(id);if(!el||el.dataset.mic)return;el.dataset.mic='1';
+  const b=document.createElement('button');b.type='button';b.className='micBtn';b.setAttribute('aria-label',T('חיפוש קולי'));b.title=T('חיפוש קולי');b.innerHTML=ic('mic',19);
+  b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();voiceStart(el)});
+  const par=el.parentElement;
+  const pcs=par&&getComputedStyle(par);
+  if(pcs&&pcs.display.indexOf('flex')>=0&&pcs.flexDirection.indexOf('row')===0)el.after(b);
+  else{const w=document.createElement('span');w.className='micWrapF';el.before(w);w.append(el,b)}
+ });
+}
+if(CAN_VOICE){let vt=0;voiceDecorate();new MutationObserver(()=>{if(!vt)vt=requestAnimationFrame(()=>{vt=0;voiceDecorate()})}).observe(document.body,{childList:true,subtree:true})}
+
+/* ========= Android TV: remote (D-pad) navigation ========= */
+const TV_FOCUS='button,a[href],input:not([type=hidden]),select,textarea,[tabindex],[data-pick],[data-es],[data-aeu],[data-ai]';
+function tvScope(){const v=$('#voiceOv');if(v&&!v.hidden)return v;const m=$('#modalWrap');if(m&&!m.hidden)return m;return document.body}
+function tvVisible(el){
+ if(el.disabled||el.closest('[hidden],[inert]'))return false;
+ const r=el.getBoundingClientRect();if(r.width<2||r.height<2)return false;
+ if(r.bottom<0||r.right<0||r.top>innerHeight||r.left>innerWidth)return false;
+ const cs=getComputedStyle(el);if(cs.visibility==='hidden'||+cs.opacity===0)return false;
+ const sc=el.closest('.screen');if(sc&&!sc.classList.contains('active'))return false;
+ return true;
+}
+function tvCands(){const S0=tvScope();return [...S0.querySelectorAll(TV_FOCUS)].filter(e=>tvVisible(e)&&!(S0===document.body&&e.closest('#modalWrap,#voiceOv')))}
+function tvFocus(el){if(!el.matches('button,a[href],input,select,textarea,[tabindex]'))el.tabIndex=0;el.focus({preventScroll:true});el.scrollIntoView({block:'nearest',inline:'nearest'})}
+function tvMove(dir){
+ const list=tvCands();if(!list.length)return false;
+ const a=document.activeElement;const cur=a&&a!==document.body&&list.includes(a)?a:null;
+ if(!cur){const first=list.slice().sort((x,y)=>{const p=x.getBoundingClientRect(),q=y.getBoundingClientRect();return (p.top-q.top)||(q.right-p.right)})[0];tvFocus(first);return true}
+ const c=cur.getBoundingClientRect();let best=null,bs=1e9;
+ for(const e of list){if(e===cur||e.contains(cur)||cur.contains(e))continue;const r=e.getBoundingClientRect();let main,orth;
+  if(dir==='down'){if(r.top<c.bottom-6&&!(r.top>c.top+4&&r.top+r.height/2>c.bottom-2))continue;main=Math.max(0,r.top-c.bottom);orth=Math.max(0,r.left-c.right,c.left-r.right)}
+  else if(dir==='up'){if(r.bottom>c.top+6&&!(r.bottom<c.bottom-4&&r.top+r.height/2<c.top+2))continue;main=Math.max(0,c.top-r.bottom);orth=Math.max(0,r.left-c.right,c.left-r.right)}
+  else if(dir==='right'){if(r.left<c.right-6&&!(r.left>c.left+4&&r.left+r.width/2>c.right-2))continue;main=Math.max(0,r.left-c.right);orth=Math.max(0,r.top-c.bottom,c.top-r.bottom)}
+  else{if(r.right>c.left+6&&!(r.right<c.right-4&&r.left+r.width/2<c.left+2))continue;main=Math.max(0,c.left-r.right);orth=Math.max(0,r.top-c.bottom,c.top-r.bottom)}
+  const sc=main+orth*3+(orth>0?40:0);if(sc<bs){bs=sc;best=e}}
+ if(best){tvFocus(best);return true}
+ const sc=cur.closest('.scroll,[class*="List"],[class*="list"]')||document.scrollingElement;
+ if(sc&&(dir==='down'||dir==='up')){sc.scrollBy({top:(dir==='down'?1:-1)*innerHeight*.4,behavior:'smooth'});return true}
+ return false;
+}
+function tvKey(e){
+ if(!document.documentElement.classList.contains('tv'))return;
+ const dirs={ArrowDown:'down',ArrowUp:'up',ArrowLeft:'left',ArrowRight:'right'},dir=dirs[e.key];
+ const v=$('#voiceOv'),vOn=v&&!v.hidden,mOn=!$('#modalWrap').hidden;
+ if(!vOn&&!mOn&&SCREEN==='play')return;
+ if(typeof PEDAL!=='undefined'&&PEDAL.learn)return;
+ const t=e.target;
+ if(t&&t.matches&&t.matches('textarea,[contenteditable],[contenteditable] *'))return;
+ if(t&&t.matches&&t.matches('input[type=range]')&&(dir==='left'||dir==='right'))return;
+ if(e.key==='Enter'&&t&&t.matches&&t.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]),select')){if(!t.value&&t.tagName==='INPUT'&&window.Android&&window.Android.showKeyboard){e.preventDefault();window.Android.showKeyboard()}return}
+ if(e.key==='Enter'&&t&&t.matches&&!t.matches('button,a,input,select,textarea')&&t.matches(TV_FOCUS)){e.preventDefault();t.click();return}
+ if(!dir)return;
+ if(tvMove(dir)){e.preventDefault();e.stopPropagation()}
+}
+const IS_TV=!!(window.Android&&window.Android.isTv&&(()=>{try{return window.Android.isTv()}catch(e){return false}})());
+if(IS_TV){document.documentElement.classList.add('tv');document.addEventListener('keydown',tvKey,true)}
 
 /* ========= init ========= */
 $$('i[data-ic]').forEach(e=>{e.outerHTML=ic(e.dataset.ic,+e.dataset.s||20)});

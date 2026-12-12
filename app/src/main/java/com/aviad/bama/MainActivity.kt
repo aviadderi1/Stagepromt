@@ -13,6 +13,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.app.UiModeManager
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.view.WindowManager
@@ -66,6 +72,97 @@ class MainActivity : ComponentActivity() {
         if (f != null && (Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls())) { pendingInstall = null; startInstall(f) }
     }
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    /* ===== voice search ===== */
+    private var recognizer: SpeechRecognizer? = null
+    private var voiceLang = "he-IL"
+    private var lastLvl = 0L
+
+    private val isTv by lazy {
+        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    }
+
+    private val micPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            if (ok) startVoice(voiceLang) else voiceJs("err", "perm")
+        }
+
+    private val voiceIntentLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            val t = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (res.resultCode == Activity.RESULT_OK && !t.isNullOrBlank()) voiceJs("final", t) else voiceJs("end", "")
+        }
+
+    private fun voiceJs(kind: String, text: String) =
+        js("window.__voice&&window.__voice(" + JSONObject.quote(kind) + "," + JSONObject.quote(text) + ")")
+
+    private fun speechIntent(lang: String) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, lang)
+        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+
+    /** System voice dialog (Google). Used when the in-app recognizer is not available. */
+    private fun voiceDialog(lang: String) {
+        try {
+            voiceIntentLauncher.launch(speechIntent(lang).putExtra(RecognizerIntent.EXTRA_PROMPT,
+                if (lang.startsWith("he")) "מה לחפש?" else "What to search?"))
+            voiceJs("ready", "")
+        } catch (_: Exception) { voiceJs("err", "none") }
+    }
+
+    private fun stopVoice() {
+        recognizer?.let { try { it.cancel(); it.destroy() } catch (_: Exception) { } }
+        recognizer = null
+    }
+
+    private fun startVoice(lang: String) {
+        voiceLang = lang
+        stopVoice()
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { voiceDialog(lang); return }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            micPermLauncher.launch(android.Manifest.permission.RECORD_AUDIO); return
+        }
+        val r = try { SpeechRecognizer.createSpeechRecognizer(this) } catch (_: Exception) { null }
+        if (r == null) { voiceDialog(lang); return }
+        recognizer = r
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) { voiceJs("ready", "") }
+            override fun onBeginningOfSpeech() { }
+            override fun onRmsChanged(rmsdB: Float) {
+                val now = System.currentTimeMillis()
+                if (now - lastLvl > 90) { lastLvl = now; js("window.__voiceLvl&&window.__voiceLvl(" + rmsdB + ")") }
+            }
+            override fun onBufferReceived(buffer: ByteArray?) { }
+            override fun onEndOfSpeech() { voiceJs("think", "") }
+            override fun onError(error: Int) {
+                if (recognizer !== r) return
+                stopVoice()
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> voiceJs("err", "nomatch")
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> voiceJs("err", "perm")
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> voiceJs("err", "net")
+                    12, 13 -> voiceDialog(lang) // language not supported / unavailable in the in-app engine
+                    else -> voiceJs("err", "gen")
+                }
+            }
+            override fun onResults(results: Bundle?) {
+                if (recognizer !== r) return
+                val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                stopVoice()
+                if (t.isNullOrBlank()) voiceJs("err", "nomatch") else voiceJs("final", t)
+            }
+            override fun onPartialResults(partial: Bundle?) {
+                val t = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (!t.isNullOrBlank()) voiceJs("partial", t)
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) { }
+        })
+        try { r.startListening(speechIntent(lang)) } catch (_: Exception) { stopVoice(); voiceDialog(lang) }
+    }
 
     private val cast by lazy { CastServer(applicationContext) }
     private val ccDevices = LinkedHashMap<String, CastDevice>()
@@ -260,6 +357,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopVoice()
         try { chromecast.stopScan(); chromecast.disconnect() } catch (_: Exception) { }
         stopCast()
         cast.shutdown()
@@ -351,6 +449,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        if (recognizer != null) { stopVoice(); voiceJs("end", "") }
         web.evaluateJavascript("typeof persist==='function' && persist()", null)
     }
 
@@ -399,6 +498,10 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "MediaFastForward"
             KeyEvent.KEYCODE_MEDIA_REWIND -> "MediaRewind"
             else -> null
+        }
+        if (event.keyCode == KeyEvent.KEYCODE_SEARCH || event.keyCode == KeyEvent.KEYCODE_VOICE_ASSIST) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) js("window.__voiceKey&&window.__voiceKey()")
+            return true
         }
         if (name != null) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) js("window.__hwKey&&window.__hwKey('$name')")
@@ -538,6 +641,19 @@ class MainActivity : ComponentActivity() {
     }
 
     inner class Bridge {
+        @JavascriptInterface
+        fun isTv(): Boolean = this@MainActivity.isTv
+
+        @JavascriptInterface
+        fun voiceSearch(lang: String) {
+            runOnUiThread { startVoice(if (lang.isBlank()) "he-IL" else lang) }
+        }
+
+        @JavascriptInterface
+        fun voiceStop() {
+            runOnUiThread { stopVoice() }
+        }
+
         @JavascriptInterface
         fun pickPdf(source: String) {
             runOnUiThread { launchPicker(source) }
