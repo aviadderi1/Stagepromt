@@ -4026,7 +4026,7 @@ function renderSetCat(){
 
 /* ---- app updates (GitHub releases) ---- */
 const UPD={info:null,latest:0,url:'',busy:false,pct:0,err:'',checked:0,state:''};
-function verStr(c){c=+c||0;return c>=134?'1.0.'+(c-134):c?String(c):'—'}
+function verStr(c){c=+c||0;return c>=172?'1.0.'+(c-172):c>=134?'1.0.'+(c-134):c?String(c):'—'}
 function updInfo(){if(UPD.info)return UPD.info;try{UPD.info=JSON.parse(window.Android.appInfo())}catch(e){UPD.info={code:0,phone:isPhone()}}return UPD.info}
 async function updCheck(){
  const r=await httpGet('https://api.github.com/repos/aviadderi1/Stagepromt/releases/latest',false,15000);const j=JSON.parse(r.text);

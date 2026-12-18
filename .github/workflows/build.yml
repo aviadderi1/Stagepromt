@@ -32,7 +32,7 @@ jobs:
 
       - name: Rename APK
         run: |
-          echo "VER=1.0.$(( ${{ github.run_number }} - 134 ))" >> $GITHUB_ENV
+          echo "VER=1.0.$(( ${{ github.run_number }} - 172 ))" >> $GITHUB_ENV
           cp app/build/outputs/apk/tablet/release/app-tablet-release.apk StagePromt.apk
           cp app/build/outputs/apk/phone/release/app-phone-release.apk StagePromt-Mobile.apk
 
@@ -80,7 +80,7 @@ jobs:
           mkdir -p desktop/web
           cp -R app/src/main/assets/. desktop/web/
           echo "{\"code\": ${{ github.run_number }}}" > desktop/build-info.json
-          cd desktop && npm pkg set version="1.0.$(( ${{ github.run_number }} - 134 ))"
+          cd desktop && npm pkg set version="1.0.$(( ${{ github.run_number }} - 172 ))"
 
       - name: Build desktop app
         shell: bash
